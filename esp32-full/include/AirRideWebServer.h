@@ -8,6 +8,7 @@
 #include "config.h"
 #include "AirBag.h"
 #include "Compressor.h"
+#include "LeakMonitor.h"
 
 // Preset definitions (PSI values)
 struct Preset {
@@ -61,6 +62,9 @@ class AirRideWebServer {
     bool isTankMaintDue() const;
     int getTankMaintDaysRemaining() const;
 
+    // Sensor calibration - call before the bags take their first reading
+    void loadCalibrationFromEEPROM();
+
     // Actions callable from both web and serial
     void applyPreset(int presetNum);
     const char* getPresetName(int presetNum) const;
@@ -88,10 +92,10 @@ class AirRideWebServer {
     bool timeSynced;
 
     // Leak monitor
-    bool leakSnapshotValid;
-    uint32_t leakSnapshotEpoch;
-    float leakSnapshotPressures[NUM_BAGS + 1]; // FL, FR, RL, RR, Tank
-    unsigned long lastLeakSnapshotSave;
+    LeakMonitor leakMonitor;
+    bool leakLoaded;            // Baselines loaded for the current mode
+    bool leakDemo;              // Mode the leak monitor is running in
+    unsigned long leakModeSince;
 
     // Tank maintenance timer
     uint32_t tankMaintLastService;
@@ -116,16 +120,16 @@ class AirRideWebServer {
     void handleTimeSync();
     void handleDemoToggle();
     void handleLeakStatus();
-    void loadLeakSnapshot();
-    void saveLeakSnapshot();
-    void updateLeakSnapshot();
+    void loadLeakBaselines();
+    void saveLeakBaselines();
+    void updateLeakMonitor();
+    uint32_t currentEpoch() const; // 0 until the clock is set
     void handleTankMaint();
     void loadTankMaintFromEEPROM();
     void saveTankMaintToEEPROM(uint32_t epoch);
     void handleSimLeak();
     void handleCalibration();
     void handleCalibrationReset();
-    void loadCalibrationFromEEPROM();
     void saveCalibrationToEEPROM();
     bool validateCalibration(const SensorCalibration& cal);
     void handleNotFound();

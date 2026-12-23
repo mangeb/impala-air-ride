@@ -168,6 +168,10 @@ void setup() {
     EEPROM.begin(EEPROM_SIZE);
     Serial.println("EEPROM initialized");
 
+    // Load sensor calibration before the first reading. Bags take their
+    // startup target from it, so an uncalibrated reading would move them.
+    webServer.loadCalibrationFromEEPROM();
+
     // Initialize all air bags
     for (int i = 0; i < NUM_BAGS; i++) {
         bags[i].begin();
@@ -187,11 +191,8 @@ void setup() {
     // Setup watchdog timer
     setupWatchdog();
 
-    // Initial readings, now that calibration is loaded
+    // Initial tank reading
     reseedTank();
-    for (int i = 0; i < NUM_BAGS; i++) {
-        bags[i].reseed();
-    }
 
     // Check for maintenance warnings
     if (compressor.isMaintenanceDue()) {
@@ -347,9 +348,8 @@ float readTankPressure() {
         return simTankPressure;
     }
 
-    // ESP32: 12-bit ADC, 3.3V reference
-    int rawValue = analogRead(TANK_PRESSURE_PIN);
-    float voltage = (rawValue / ADC_RESOLUTION) * ADC_REFERENCE_VOLTAGE;
+    // Uses the chip's factory ADC calibration (raw counts are not linear to 3.3V)
+    float voltage = analogReadMilliVolts(TANK_PRESSURE_PIN) / 1000.0f;
 
     // Unusable sample: keep the last good pressure
     if (!tankHealth.accept(voltage)) {

@@ -98,7 +98,7 @@ After changing anything in `html/`, run `html/build_header.sh` and commit `inclu
 - VDO sensors use voltage divider: 100Ω reference resistor to 3.3V
 - Relays are active-LOW (configurable in config.h)
 - `esp32-full`: switch valve and pump pins only through `Outputs.h`, so demo mode can't energize hardware
-- `esp32-full`: run `test/host/run.sh` after changing control logic (tests the output pins, no ESP32 needed)
+- `esp32-full`: run `test/run.sh` (leak and calibration logic) and `test/host/run.sh` (output pins) after changing control logic, no ESP32 needed
 - Firmware limits don't replace a tank relief valve and a hardwired pressure cutoff switch
 - ESP32-S3: Use only ADC1 pins (GPIO 1-10) - ADC2 conflicts with WiFi
 - RideTech Big Red solenoids use Weatherpak connectors

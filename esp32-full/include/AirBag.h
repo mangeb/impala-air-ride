@@ -64,6 +64,7 @@ class AirBag {
     void setCalibration(const SensorCalibration& cal);
     const SensorCalibration& getCalibration() const { return calibration; }
     bool isCalibrated() const { return calibrated; }
+    void resyncPressure();    // Re-read after a calibration change, without moving the bag
     float readRawPressure();  // Uncalibrated reading (for calibration UI)
 
   private:

@@ -83,9 +83,8 @@
 #define SENSOR_MAX_OHMS         180.0  // Resistance at 150 PSI
 #define SENSOR_MAX_PSI          150.0  // Maximum PSI reading
 
-// ESP32 ADC (12-bit, 3.3V reference)
+// Supply voltage of the sensor voltage divider
 #define ADC_REFERENCE_VOLTAGE   3.3
-#define ADC_RESOLUTION          4095.0
 
 // Pressure smoothing (averaging)
 #define PRESSURE_SAMPLES        5      // Number of samples to average
@@ -181,10 +180,7 @@
 #define EEPROM_ADDR_PUMP1_HOURS 68     // Pump 1 runtime hours (float)
 #define EEPROM_ADDR_PUMP2_HOURS 72     // Pump 2 runtime hours (float)
 
-// Leak monitor EEPROM (25 bytes: flag + timestamp + 5 pressures)
-#define EEPROM_ADDR_LEAK_FLAG       76  // Valid flag (1 byte, 0xAA)
-#define EEPROM_ADDR_LEAK_TIME       77  // Snapshot epoch (uint32_t, 4 bytes)
-#define EEPROM_ADDR_LEAK_PRESSURES  81  // FL,FR,RL,RR,Tank (5 floats, 20 bytes)
+// 76-100 unused (old single-timestamp leak snapshot)
 
 // Tank maintenance timer EEPROM (5 bytes: flag + last service epoch)
 #define EEPROM_ADDR_TANK_MAINT_FLAG  101  // Valid flag (1 byte, 0xBB)
@@ -192,11 +188,22 @@
 
 // Sensor calibration EEPROM (1 flag + 5 sensors × 12 bytes = 61 bytes)
 // Per sensor: offset (float 4B) + gain (float 4B) + refResistor (float 4B)
-#define EEPROM_ADDR_CAL_FLAG         104 // Valid flag (1 byte, 0xCC)
-#define EEPROM_ADDR_CAL_DATA         105 // Start of calibration data
+// (Was at 104, where it overlapped the tank maintenance epoch above)
+#define EEPROM_ADDR_CAL_FLAG         110 // Valid flag (1 byte, 0xCC)
+#define EEPROM_ADDR_CAL_DATA         111 // Start of calibration data
 // Sensor order: 0=Tank, 1=FL, 2=FR, 3=RL, 4=RR
 // Each sensor: 12 bytes (offset + gain + refResistor)
-// Total: 105 + 60 = 165 bytes (within 512 EEPROM)
+// Ends at 170
+
+// Leak monitor EEPROM (1 flag + 5 sensors × 8 bytes = 41 bytes)
+// Per sensor: baseline epoch (uint32_t, 0 = none) + baseline PSI (float)
+// Sensor order: FL, FR, RL, RR, Tank
+#define EEPROM_ADDR_LEAK_FLAG        180 // Valid flag (1 byte, 0xAB)
+#define EEPROM_ADDR_LEAK_DATA        181 // Ends at 220
+
+static_assert(EEPROM_ADDR_TANK_MAINT_EPOCH + 4 <= EEPROM_ADDR_CAL_FLAG, "EEPROM overlap");
+static_assert(EEPROM_ADDR_CAL_DATA + 5 * 12 <= EEPROM_ADDR_LEAK_FLAG, "EEPROM overlap");
+static_assert(EEPROM_ADDR_LEAK_DATA + 5 * 8 <= EEPROM_SIZE, "EEPROM overflow");
 
 // ============================================
 // SENSOR CALIBRATION SETTINGS
@@ -210,6 +217,7 @@
 #define CAL_GAIN_MAX            1.2
 #define CAL_OFFSET_MIN          -10.0   // Reject offset outside this range (PSI)
 #define CAL_OFFSET_MAX          10.0
+#define CAL_MIN_SPAN_PSI        10.0    // Span point must be this far above zero
 #define CAL_REF_RESISTOR_MIN    80.0    // Reject ref resistor outside this range (ohms)
 #define CAL_REF_RESISTOR_MAX    120.0
 
@@ -222,18 +230,34 @@ struct SensorCalibration {
 // ============================================
 // LEAK MONITOR SETTINGS
 // ============================================
-// Detects slow leaks by comparing a saved pressure snapshot
-// against current readings after the car has been sitting.
+// Detects slow leaks by comparing a saved baseline pressure per sensor
+// against current readings, also across power-off (see LeakMonitor.h).
 // Thresholds use both total drop AND rate to distinguish
 // real leaks from temperature-related pressure changes (~1-2 PSI).
 
-#define LEAK_SNAPSHOT_VALID     0xAA        // EEPROM flag value
-#define LEAK_SNAPSHOT_INTERVAL  600000      // Save snapshot every 10 min (ms)
+#define LEAK_SNAPSHOT_VALID     0xAB        // EEPROM flag value
+#define LEAK_NUM_SENSORS        5           // FL, FR, RL, RR, Tank
+#define LEAK_SENSOR_TANK        4
+#define LEAK_MIN_EPOCH          1600000000UL // Earlier timestamps are invalid
+
+// Compressed air is hot and loses pressure as it cools, so wait before taking
+// a baseline. The tank is heated most, by the compressors.
+#define LEAK_SETTLE_BAG_MS      300000UL    // 5 min after a bag was adjusted
+#define LEAK_SETTLE_TANK_MS     1800000UL   // 30 min after the pumps ran or air was used
+#define LEAK_SETTLE_DEMO_MS     5000UL      // Demo mode, to make testing practical
+#define LEAK_BASELINE_MAX_SEC   86400UL     // Refresh a leak-free baseline daily
+
+#define LEAK_TOPUP_END_MS       2000UL      // Valve closed this long = top-up finished
+#define LEAK_TOPUP_MAX_MS       30000UL     // Topping up for longer = bag can't hold air
+#define LEAK_TOPUP_DEMO_MS      5000UL      // Same, demo mode
+
+#define LEAK_MODE_SWITCH_MS     1000UL      // Ignore readings after a demo mode switch
+#define LEAK_MIN_ELAPSED_SEC    1800UL      // No yellow and no rate before this
 #define LEAK_MIN_SNAPSHOT_PSI   5.0         // Ignore sensors below this PSI
 #define LEAK_WARN_DROP_PSI      2.0         // Yellow: total PSI drop
-#define LEAK_WARN_RATE_PSI_HR   0.1         // Yellow: AND rate exceeds (PSI/hr)
+#define LEAK_WARN_RATE_PSI_HR   0.1         // Yellow: AND rate at least (PSI/hr)
 #define LEAK_ALERT_DROP_PSI     5.0         // Red: total PSI drop
-#define LEAK_ALERT_RATE_PSI_HR  0.25        // Red: AND rate exceeds (PSI/hr)
+#define LEAK_ALERT_RATE_PSI_HR  0.25        // Red: AND rate at least (PSI/hr)
 
 // ============================================
 // TANK MAINTENANCE TIMER SETTINGS

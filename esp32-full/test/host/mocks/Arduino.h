@@ -30,9 +30,13 @@ extern unsigned long mockMillis;
 extern int pinLevel[64];
 extern int pinIsOutput[64];
 extern bool sawOnGlitch;      // A pin became an output while its level was LOW (relay ON)
-extern int adc[64];
+extern int adc[64];           // Sensor pin voltage in mV
 
 inline unsigned long millis() { return mockMillis; }
+// Clock follows the simulated time, and the real one is never touched
+inline time_t mockTime(time_t*) { return 1790000000 + mockMillis / 1000; }
+#define time(p) mockTime(p)
+#define settimeofday(tv, tz) (void)(tv)
 inline void delay(unsigned long ms) { mockMillis += ms; }
 inline void yield() { mockMillis++; }
 inline void pinMode(uint8_t p, int m) {
@@ -40,7 +44,7 @@ inline void pinMode(uint8_t p, int m) {
     pinIsOutput[p] = (m == OUTPUT);
 }
 inline void digitalWrite(uint8_t p, int v) { pinLevel[p] = v; }
-inline int analogRead(uint8_t p) { return adc[p]; }
+inline uint32_t analogReadMilliVolts(uint8_t p) { return adc[p]; }
 inline long random(long lo, long hi) { return lo + rand() % (hi - lo); }
 
 class String : public std::string {

@@ -616,7 +616,15 @@ function renderCalibration() {
   });
 }
 
+// Report a calibration the controller refused
+function calCheck(result) {
+  if (!result || result.error) alert('Calibration not saved: ' + (result ? result.error : 'no answer from controller'));
+}
+
 async function calZero(sensorIdx) {
+  // Fetch the live pressure; the one on screen may be minutes old
+  calData = null;
+  await calRefresh();
   if (!calData) return;
   const currentPsi = calData[sensorIdx].currentPsi;
   const gain = calData[sensorIdx].gain;
@@ -624,21 +632,25 @@ async function calZero(sensorIdx) {
   // rawPsi = (currentPsi - offset) / gain
   const rawPsi = (currentPsi - calData[sensorIdx].offset) / gain;
   if (!confirm(`Set Zero for ${calData[sensorIdx].name}?\nCurrent reading: ${currentPsi.toFixed(1)} PSI\nThis sensor should read 0 PSI right now.`)) return;
-  await api(`/cal?s=${sensorIdx}&zero=${rawPsi.toFixed(3)}`);
+  calCheck(await api(`/cal?s=${sensorIdx}&zero=${rawPsi.toFixed(3)}`));
   await calRefresh();
   if (!polling) pollNow();
 }
 
 async function calSpan(sensorIdx) {
-  if (!calData) return;
+  // Read the input first: refreshing redraws the cards
   const refPsi = parseFloat(document.getElementById(`cal-span-${sensorIdx}`).value);
   if (isNaN(refPsi) || refPsi <= 0) { alert('Enter a valid reference PSI'); return; }
+  // Fetch the live pressure; the one on screen may be minutes old
+  calData = null;
+  await calRefresh();
+  if (!calData) return;
   const sensor = calData[sensorIdx];
   // Get raw PSI (before calibration)
   const rawPsi = (sensor.currentPsi - sensor.offset) / sensor.gain;
   if (rawPsi < 0.1) { alert('Current pressure too low for span calibration. Fill to reference pressure first.'); return; }
   if (!confirm(`Set Span for ${sensor.name}?\nCurrent raw: ${rawPsi.toFixed(1)} PSI\nReference gauge: ${refPsi.toFixed(1)} PSI`)) return;
-  await api(`/cal?s=${sensorIdx}&span_raw=${rawPsi.toFixed(3)}&span_ref=${refPsi.toFixed(3)}`);
+  calCheck(await api(`/cal?s=${sensorIdx}&span_raw=${rawPsi.toFixed(3)}&span_ref=${refPsi.toFixed(3)}`));
   await calRefresh();
   if (!polling) pollNow();
 }
@@ -646,7 +658,7 @@ async function calSpan(sensorIdx) {
 async function calNudge(sensorIdx, delta) {
   if (!calData) return;
   const newOffset = calData[sensorIdx].offset + delta;
-  await api(`/cal?s=${sensorIdx}&o=${newOffset.toFixed(3)}`);
+  calCheck(await api(`/cal?s=${sensorIdx}&o=${newOffset.toFixed(3)}`));
   await calRefresh();
   if (!polling) pollNow();
 }
@@ -654,7 +666,7 @@ async function calNudge(sensorIdx, delta) {
 async function calSetRef(sensorIdx) {
   const refR = parseFloat(document.getElementById(`cal-ref-${sensorIdx}`).value);
   if (isNaN(refR) || refR < 80 || refR > 120) { alert('Enter a valid resistance (80-120 ohms)'); return; }
-  await api(`/cal?s=${sensorIdx}&r=${refR.toFixed(1)}`);
+  calCheck(await api(`/cal?s=${sensorIdx}&r=${refR.toFixed(1)}`));
   await calRefresh();
   if (!polling) pollNow();
 }

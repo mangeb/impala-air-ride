@@ -21,7 +21,7 @@ static bool on(int pin) { return pinLevel[pin] == RELAY_ON; }
 static bool anyOn() { for (uint8_t p : OUTPUT_PINS) if (on(p)) return true; return false; }
 static void setPsi(int pin, float psi) {
     float r = 10 + psi / 150 * 170;
-    adc[pin] = lround(4095 * r / (100 + r));
+    adc[pin] = lround(3300 * r / (100 + r));
 }
 static void setAll(float bagsPsi, float tankPsi) {
     for (int p = FRONT_LEFT_PRESSURE_PIN; p <= REAR_RIGHT_PRESSURE_PIN; p++) setPsi(p, bagsPsi);
@@ -110,7 +110,7 @@ int main() {
     CHECK(!anyOn());
 
     puts("tank sensor shorted or unplugged: pumps off, inflation blocked");
-    for (int bad : {0, 4095}) {
+    for (int bad : {0, 3100}) {
         fresh();
         setPsi(TANK_PRESSURE_PIN, 90); run(1000);
         CHECK(on(PUMP_1_PIN) || on(PUMP_2_PIN));
@@ -179,7 +179,36 @@ int main() {
     run(300);
     CHECK(on(FRONT_LEFT_INFLATE_PIN));
 
+    puts("leak monitor: a long held button is not a leak");
+    get("/time?t=1790000000");
+    for (bool demo : {true, false}) {
+        fresh();
+        if (demo) setDemoMode(true);
+        run(6000);
+        get("/b?n=0&d=1");
+        for (int i = 0; i < 90; i++) { run(300); get("/hb?m=1"); }
+        get("/bh?n=0"); run(3000);
+        CHECK(get("/leak").find("\"status\":[2") == std::string::npos);
+    }
+
+    puts("leak monitor: a sensor fault is not a leak");
+    fresh();
+    run(LEAK_SETTLE_BAG_MS + 5000);
+    CHECK(get("/leak").find("\"snapshot\":[60") != std::string::npos);
+    adc[FRONT_LEFT_PRESSURE_PIN] = 0;
+    setDemoMode(true); run(100); setDemoMode(false);  // Reads 0 PSI from here, as after a restart
+    run(3000);
+    CHECK(bags[0].isSensorFault());
+    CHECK(get("/leak").find("\"status\":[2") == std::string::npos);
+
+    puts("calibration: a resting bag does not move");
+    fresh();
+    get("/cal?s=1&o=8"); run(2000);
+    CHECK(!anyOn() && fabs(bags[0].getPressure() - 68) < 1);
+    get("/calreset?s=1");
+
     puts("wireless update: everything off immediately");
+    fresh();
     setPsi(TANK_PRESSURE_PIN, 90); run(500);
     CHECK(on(PUMP_1_PIN) || on(PUMP_2_PIN));
     ArduinoOTA.start();
