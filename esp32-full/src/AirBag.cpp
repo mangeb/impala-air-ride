@@ -264,7 +264,7 @@ void AirBag::inflate() {
         return; // Safety: don't exceed max pressure or fill blind
     }
 
-    // Solenoid timeout lockout persists until target is changed or explicitly reset
+    // Solenoid timeout lockout persists until the user makes a new request
     if (solenoidTimedOut) {
         return;
     }
@@ -277,7 +277,7 @@ void AirBag::inflate() {
 }
 
 void AirBag::deflate() {
-    // Solenoid timeout lockout persists until target is changed or explicitly reset
+    // Solenoid timeout lockout persists until the user makes a new request
     if (solenoidTimedOut) {
         return;
     }
@@ -306,8 +306,9 @@ void AirBag::setTargetPressure(float psi, bool userRequest) {
     // Clamp to safe range
     if (psi < MIN_BAG_PSI) psi = MIN_BAG_PSI;
     if (psi > MAX_BAG_PSI) psi = MAX_BAG_PSI;
-    // Clear solenoid timeout lockout on new target (user intent to retry)
-    if (userRequest && psi != targetPressure && solenoidTimedOut) {
+    // Any request from the user clears the timeout lockout, including the same
+    // target again: pressing a preset twice is a deliberate retry
+    if (userRequest && solenoidTimedOut) {
         resetSolenoidTimeout();
     }
     if (userRequest) manualActive = false;  // A new target replaces a held button

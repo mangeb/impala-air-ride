@@ -237,7 +237,7 @@ export default function App() {
               <HorizontalGauge
                 label="Tank"
                 value={state.pressures.tank}
-                target={state.compressorActive ? 150 : 120}
+                target={state.compressorActive ? 140 : 120}
               />
 
               {/* Pump Override Toggle + Pump LEDs */}

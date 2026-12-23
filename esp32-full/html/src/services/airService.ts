@@ -54,17 +54,17 @@ if (SIMULATE_OFFLINE) setInterval(() => {
 
   // 2. Dual Pump Logic
   const currentPSI = simulatedState.pressures.tank;
-  if (currentPSI >= 150) {
+  if (currentPSI >= 140) {
     simulatedState.compressorActive = false;
-    simulatedState.pressures.tank = 150;
+    simulatedState.pressures.tank = 140;
   } else if (currentPSI < 120 || simulatedState.compressorActive) {
     simulatedState.compressorActive = true;
     const efficiencyFactor = Math.max(0.3, 1 - (currentPSI / 200));
     const pumpCount = currentPSI < 105 ? 2.0 : 1.0;
     const baseFillRate = 0.06;
     const actualFill = baseFillRate * efficiencyFactor * pumpCount;
-    simulatedState.pressures.tank = Math.min(150, simulatedState.pressures.tank + actualFill);
-    if (simulatedState.pressures.tank >= 150) {
+    simulatedState.pressures.tank = Math.min(140, simulatedState.pressures.tank + actualFill);
+    if (simulatedState.pressures.tank >= 140) {
       simulatedState.compressorActive = false;
     }
   }
