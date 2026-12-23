@@ -272,8 +272,16 @@ struct SensorCalibration {
 // RELAY CONFIGURATION
 // ============================================
 
-// Set to true if your relay module is active-LOW (most common)
-#define RELAY_ACTIVE_LOW        true
+// Relay modules are usually active-LOW. The custom board's switches are active-HIGH.
+// The wrong setting turns every valve and pump ON at rest, so CUSTOM_BOARD is set
+// only by the custom-board environment in platformio.ini.
+#ifdef CUSTOM_BOARD
+  #define BOARD_NAME            "custom board"
+  #define RELAY_ACTIVE_LOW      false
+#else
+  #define BOARD_NAME            "relay module"
+  #define RELAY_ACTIVE_LOW      true
+#endif
 
 #if RELAY_ACTIVE_LOW
   #define RELAY_ON  LOW
