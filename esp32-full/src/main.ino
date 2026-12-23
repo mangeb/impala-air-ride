@@ -162,6 +162,7 @@ void setup() {
     Serial.println("====================================");
     Serial.println("Air Ride Controller v3.0 (ESP32 ADV)");
     Serial.println("1964 Chevrolet Impala");
+    Serial.println("Outputs: " BOARD_NAME);
     Serial.println("====================================");
 
     // Initialize EEPROM

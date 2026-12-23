@@ -51,6 +51,7 @@ int main() {
     puts("boot: no relay pulse, demo mode on");
     CHECK(!sawOnGlitch);
     CHECK(demoMode);
+    for (uint8_t p : OUTPUT_PINS) CHECK(pinLevel[p] == REST_LEVEL);  // Real level, set by run.sh
 
     puts("demo mode: simulated movement never reaches the pins");
     get("/p?n=2");

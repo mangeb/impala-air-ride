@@ -29,7 +29,7 @@ template <class T, class A, class B> T constrain(T v, A lo, B hi) { return v < l
 extern unsigned long mockMillis;
 extern int pinLevel[64];
 extern int pinIsOutput[64];
-extern bool sawOnGlitch;      // A pin became an output while its level was LOW (relay ON)
+extern bool sawOnGlitch;      // A pin became an output while its level was ON
 extern int adc[64];           // Sensor pin voltage in mV
 
 inline unsigned long millis() { return mockMillis; }
@@ -40,7 +40,7 @@ inline time_t mockTime(time_t*) { return 1790000000 + mockMillis / 1000; }
 inline void delay(unsigned long ms) { mockMillis += ms; }
 inline void yield() { mockMillis++; }
 inline void pinMode(uint8_t p, int m) {
-    if (m == OUTPUT && !pinIsOutput[p] && pinLevel[p] == LOW) sawOnGlitch = true;
+    if (m == OUTPUT && !pinIsOutput[p] && pinLevel[p] != REST_LEVEL) sawOnGlitch = true;
     pinIsOutput[p] = (m == OUTPUT);
 }
 inline void digitalWrite(uint8_t p, int v) { pinLevel[p] = v; }

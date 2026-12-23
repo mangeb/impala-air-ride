@@ -67,6 +67,7 @@ Make all changes here. Leave `archive/` alone.
 cd esp32-full
 pio run              # Build firmware
 pio run -t upload    # Upload to board
+pio run -e custom-board -t upload   # Same, for the custom circuit board (active-HIGH)
 pio device monitor   # Serial monitor
 
 ./test/run.sh        # Leak and calibration logic tests, no board needed
@@ -99,7 +100,7 @@ After changing anything in `html/`, run `html/build_header.sh` and commit `inclu
 ## Important Notes
 
 - VDO sensors use voltage divider: 100Ω reference resistor to 3.3V
-- Relays are active-LOW (configurable in config.h)
+- Relays are active-LOW. The custom board is active-HIGH: use the `custom-board` environment, because the wrong build turns every valve and pump on at rest
 - `esp32-full`: switch valve and pump pins only through `Outputs.h`, so demo mode can't energize hardware
 - `esp32-full`: run `test/run.sh` (leak and calibration logic) and `test/host/run.sh` (output pins) after changing control logic, no ESP32 needed
 - Firmware limits don't replace a tank relief valve and a hardwired pressure cutoff switch

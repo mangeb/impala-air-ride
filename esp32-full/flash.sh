@@ -1,6 +1,9 @@
 #!/bin/bash
 # Flash firmware to ESP32-S3
+# Usage: ./flash.sh                relay modules
+#        ./flash.sh custom-board   custom circuit board
 set -e
+ENV="${1:-esp32s3}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -21,7 +24,7 @@ if [ -n "$PIDS" ]; then
 fi
 
 echo "==============================="
-echo "  Flashing to $PORT"
+echo "  Flashing $ENV to $PORT"
 echo "==============================="
 cd "$SCRIPT_DIR"
-python3 -m platformio run -t upload --upload-port "$PORT"
+python3 -m platformio run -e "$ENV" -t upload --upload-port "$PORT"

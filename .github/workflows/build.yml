@@ -36,7 +36,7 @@ jobs:
         run: bash esp32-full/test/run.sh
       - name: Use placeholder credentials
         run: cp esp32-full/include/secrets.example.h esp32-full/include/secrets.h
-      - run: pio run --project-dir esp32-full
+      - run: pio run --project-dir esp32-full -e esp32s3 -e custom-board
 
   control-logic:
     name: Control logic test
