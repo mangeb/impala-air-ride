@@ -33,7 +33,11 @@ void AirBag::begin() {
     digitalWrite(deflateSolenoidPin, RELAY_OFF);
     state = VALVE_HOLD;
 
-    // Fill pressure buffer with initial readings
+    resyncPressure();
+}
+
+void AirBag::resyncPressure() {
+    // Refill the whole buffer so no readings with an old calibration remain
     for (int i = 0; i < PRESSURE_SAMPLES; i++) {
         pressureBuffer[i] = readPressure();
         delay(PRESSURE_SAMPLE_DELAY);
@@ -42,7 +46,11 @@ void AirBag::begin() {
     bufferIndex = 0;
 
     currentPressure = readPressureSmoothed();
-    targetPressure = currentPressure;
+    // A resting bag stays put: otherwise target tracking would open a valve
+    // just because the same pressure now reads differently
+    if (state == VALVE_HOLD) {
+        targetPressure = currentPressure;
+    }
 }
 
 void AirBag::update() {
@@ -106,9 +114,8 @@ float AirBag::readPressure() {
         return simPressure;
     }
 
-    // ESP32: 12-bit ADC (0-4095), 3.3V reference
-    int rawValue = analogRead(pressureSensorPin);
-    float voltage = (rawValue / ADC_RESOLUTION) * ADC_REFERENCE_VOLTAGE;
+    // Uses the chip's factory ADC calibration (raw counts are not linear to 3.3V)
+    float voltage = analogReadMilliVolts(pressureSensorPin) / 1000.0f;
 
     // Convert voltage to resistance using voltage divider formula
     float resistance = resistanceFromVoltage(voltage);
@@ -122,8 +129,7 @@ float AirBag::readRawPressure() {
     if (demoMode) {
         return currentPressure; // In demo mode, raw = current
     }
-    int rawValue = analogRead(pressureSensorPin);
-    float voltage = (rawValue / ADC_RESOLUTION) * ADC_REFERENCE_VOLTAGE;
+    float voltage = analogReadMilliVolts(pressureSensorPin) / 1000.0f;
     float resistance = resistanceFromVoltage(voltage);
     return resistanceToPsi(resistance);
 }
