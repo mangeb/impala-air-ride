@@ -1,0 +1,60 @@
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    name: Firmware (esp32-full)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('esp32-full/platformio.ini') }}
+      - run: pip install platformio==6.2.0
+      # Only needed once credentials live in an untracked secrets.h
+      - name: Use placeholder credentials
+        run: |
+          if [ -f include/secrets.example.h ] && [ ! -f include/secrets.h ]; then
+            cp include/secrets.example.h include/secrets.h
+          fi
+        working-directory: esp32-full
+      - run: pio run --project-dir esp32-full
+
+  ui:
+    name: Web UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: esp32-full/html
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: esp32-full/html/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - name: Check the UI embedded in the firmware is up to date
+        run: python3 ../../scripts/check_ui_header.py dist/index.html ../include/html_content.h
