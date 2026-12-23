@@ -30,13 +30,12 @@ jobs:
             ~/.cache/pip
           key: pio-${{ runner.os }}-${{ hashFiles('esp32-full/platformio.ini') }}
       - run: pip install platformio==6.2.0
-      # Only needed once credentials live in an untracked secrets.h
+      - name: Check credentials are not committed
+        run: ./scripts/verify.sh --scan-only
+      - name: Run logic tests
+        run: bash esp32-full/test/run.sh
       - name: Use placeholder credentials
-        run: |
-          if [ -f include/secrets.example.h ] && [ ! -f include/secrets.h ]; then
-            cp include/secrets.example.h include/secrets.h
-          fi
-        working-directory: esp32-full
+        run: cp esp32-full/include/secrets.example.h esp32-full/include/secrets.h
       - run: pio run --project-dir esp32-full
 
   control-logic:
