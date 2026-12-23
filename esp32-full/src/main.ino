@@ -105,6 +105,10 @@ void setup() {
     EEPROM.begin(EEPROM_SIZE);
     Serial.println("EEPROM initialized");
 
+    // Load sensor calibration before the first reading. Bags take their
+    // startup target from it, so an uncalibrated reading would move them.
+    webServer.loadCalibrationFromEEPROM();
+
     // Initialize all air bags
     for (int i = 0; i < NUM_BAGS; i++) {
         bags[i].begin();
@@ -290,9 +294,8 @@ float readTankPressure() {
         return simTankPressure;
     }
 
-    // ESP32: 12-bit ADC, 3.3V reference
-    int rawValue = analogRead(TANK_PRESSURE_PIN);
-    float voltage = (rawValue / ADC_RESOLUTION) * ADC_REFERENCE_VOLTAGE;
+    // Uses the chip's factory ADC calibration (raw counts are not linear to 3.3V)
+    float voltage = analogReadMilliVolts(TANK_PRESSURE_PIN) / 1000.0f;
 
     // Convert voltage to resistance (VDO resistance-based sensor)
     // Uses per-sensor calibrated reference resistor value
