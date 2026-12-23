@@ -105,6 +105,10 @@ void setup() {
     EEPROM.begin(EEPROM_SIZE);
     Serial.println("EEPROM initialized");
 
+    // Load sensor calibration before the first reading. Bags take their
+    // startup target from it, so an uncalibrated reading would move them.
+    webServer.loadCalibrationFromEEPROM();
+
     // Initialize all air bags
     for (int i = 0; i < NUM_BAGS; i++) {
         bags[i].begin();
@@ -290,9 +294,8 @@ float readTankPressure() {
         return simTankPressure;
     }
 
-    // ESP32: 12-bit ADC, 3.3V reference
-    int rawValue = analogRead(TANK_PRESSURE_PIN);
-    float voltage = (rawValue / ADC_RESOLUTION) * ADC_REFERENCE_VOLTAGE;
+    // Uses the chip's factory ADC calibration (raw counts are not linear to 3.3V)
+    float voltage = analogReadMilliVolts(TANK_PRESSURE_PIN) / 1000.0f;
 
     // Convert voltage to resistance (VDO resistance-based sensor)
     // Uses per-sensor calibrated reference resistor value
@@ -457,11 +460,7 @@ void printHelp() {
     Serial.println("Level:   L0=off, L1=front, L2=rear, L3=all");
     Serial.println("Maint:   MR1=reset pump1, MR2=reset pump2 (after service)");
     Serial.println("Status:  ?=help, P=print status");
-    Serial.print("WiFi: Connect to '");
-    Serial.print(WIFI_SSID);
-    Serial.print("' password '");
-    Serial.print(WIFI_PASS);
-    Serial.println("'");
+    Serial.println("WiFi credentials loaded from local secrets.h");
     Serial.print("OTA: ");
     Serial.print(OTA_HOSTNAME);
     Serial.println(".local");

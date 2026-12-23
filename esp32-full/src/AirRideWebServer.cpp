@@ -1,4 +1,5 @@
 #include "AirRideWebServer.h"
+#include "Calibration.h"
 #include "html_content.h"  // Auto-generated gzipped React UI
 #include "debug_html_content.h"  // Auto-generated gzipped debug console
 #include <sys/time.h>
@@ -15,9 +16,9 @@ AirRideWebServer::AirRideWebServer(AirBag* b, Compressor* c, float* tp)
       tankLockout(false),
       pumpEnabled(true),
       timeSynced(false),
-      leakSnapshotValid(false),
-      leakSnapshotEpoch(0),
-      lastLeakSnapshotSave(0),
+      leakLoaded(false),
+      leakDemo(false),
+      leakModeSince(0),
       tankMaintLastService(0),
       tankMaintValid(false) {
     // Initialize presets from defaults
@@ -43,14 +44,8 @@ void AirRideWebServer::begin() {
     // Load custom presets from EEPROM
     loadPresetsFromEEPROM();
 
-    // Load leak snapshot from EEPROM
-    loadLeakSnapshot();
-
     // Load tank maintenance timer from EEPROM
     loadTankMaintFromEEPROM();
-
-    // Load sensor calibration from EEPROM
-    loadCalibrationFromEEPROM();
 
     // Setup routes
     server.on("/", HTTP_GET, [this]() { handleRoot(); });
@@ -77,8 +72,7 @@ void AirRideWebServer::begin() {
     Serial.println(" OK");
     Serial.print("SSID: ");
     Serial.println(WIFI_SSID);
-    Serial.print("Password: ");
-    Serial.println(WIFI_PASS);
+    Serial.println("WiFi password: [not displayed]");
     Serial.print("IP: ");
     Serial.println(WiFi.softAPIP());
 }
@@ -93,8 +87,8 @@ void AirRideWebServer::update() {
     // Update level mode
     updateLevelMode();
 
-    // Periodic leak snapshot save
-    updateLeakSnapshot();
+    // Leak detection
+    updateLeakMonitor();
 }
 
 void AirRideWebServer::handleRoot() {
@@ -560,168 +554,106 @@ void AirRideWebServer::handleTimeSync() {
 // LEAK MONITOR
 // ============================================
 
-void AirRideWebServer::loadLeakSnapshot() {
+uint32_t AirRideWebServer::currentEpoch() const {
+    return timeSynced ? (uint32_t)time(NULL) : 0;
+}
+
+void AirRideWebServer::loadLeakBaselines() {
     if (EEPROM.read(EEPROM_ADDR_LEAK_FLAG) != LEAK_SNAPSHOT_VALID) return;
 
-    EEPROM.get(EEPROM_ADDR_LEAK_TIME, leakSnapshotEpoch);
-    if (leakSnapshotEpoch < 1600000000UL) return; // Invalid timestamp
-
-    for (int i = 0; i < NUM_BAGS + 1; i++) {
-        EEPROM.get(EEPROM_ADDR_LEAK_PRESSURES + i * 4, leakSnapshotPressures[i]);
-        if (isnan(leakSnapshotPressures[i]) || isinf(leakSnapshotPressures[i])) {
-            Serial.println("Leak snapshot has corrupt data — discarding");
-            return;
+    Serial.print("Leak baselines loaded:");
+    for (int i = 0; i < LEAK_NUM_SENSORS; i++) {
+        LeakBaseline base;
+        EEPROM.get(EEPROM_ADDR_LEAK_DATA + i * 8, base.epoch);
+        EEPROM.get(EEPROM_ADDR_LEAK_DATA + i * 8 + 4, base.psi);
+        leakMonitor.loadBaseline(i, base);
+        Serial.print(" ");
+        if (leakMonitor.getBaseline(i).epoch) {
+            Serial.print(base.psi, 1);
+        } else {
+            Serial.print("--");
         }
     }
-
-    leakSnapshotValid = true;
-    Serial.print("Leak snapshot loaded (");
-    struct tm timeinfo;
-    time_t t = (time_t)leakSnapshotEpoch;
-    localtime_r(&t, &timeinfo);
-    char buf[32];
-    strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &timeinfo);
-    Serial.print(buf);
-    Serial.print("): FL=");
-    Serial.print(leakSnapshotPressures[0], 1);
-    Serial.print(" FR=");
-    Serial.print(leakSnapshotPressures[1], 1);
-    Serial.print(" RL=");
-    Serial.print(leakSnapshotPressures[2], 1);
-    Serial.print(" RR=");
-    Serial.print(leakSnapshotPressures[3], 1);
-    Serial.print(" Tank=");
-    Serial.println(leakSnapshotPressures[4], 1);
+    Serial.println();
 }
 
-void AirRideWebServer::saveLeakSnapshot() {
-    time_t now = time(NULL);
-    leakSnapshotEpoch = (uint32_t)now;
-
-    leakSnapshotPressures[0] = bags[FRONT_LEFT].getPressure();
-    leakSnapshotPressures[1] = bags[FRONT_RIGHT].getPressure();
-    leakSnapshotPressures[2] = bags[REAR_LEFT].getPressure();
-    leakSnapshotPressures[3] = bags[REAR_RIGHT].getPressure();
-    leakSnapshotPressures[4] = *tankPressure;
-
+void AirRideWebServer::saveLeakBaselines() {
     EEPROM.write(EEPROM_ADDR_LEAK_FLAG, LEAK_SNAPSHOT_VALID);
-    EEPROM.put(EEPROM_ADDR_LEAK_TIME, leakSnapshotEpoch);
-    for (int i = 0; i < NUM_BAGS + 1; i++) {
-        EEPROM.put(EEPROM_ADDR_LEAK_PRESSURES + i * 4, leakSnapshotPressures[i]);
+    for (int i = 0; i < LEAK_NUM_SENSORS; i++) {
+        const LeakBaseline& base = leakMonitor.getBaseline(i);
+        EEPROM.put(EEPROM_ADDR_LEAK_DATA + i * 8, base.epoch);
+        EEPROM.put(EEPROM_ADDR_LEAK_DATA + i * 8 + 4, base.psi);
     }
     EEPROM.commit();
-
-    leakSnapshotValid = true;
-    lastLeakSnapshotSave = millis();
-
-    Serial.print("Leak snapshot saved: FL=");
-    Serial.print(leakSnapshotPressures[0], 1);
-    Serial.print(" FR=");
-    Serial.print(leakSnapshotPressures[1], 1);
-    Serial.print(" RL=");
-    Serial.print(leakSnapshotPressures[2], 1);
-    Serial.print(" RR=");
-    Serial.print(leakSnapshotPressures[3], 1);
-    Serial.print(" Tank=");
-    Serial.println(leakSnapshotPressures[4], 1);
 }
 
-void AirRideWebServer::updateLeakSnapshot() {
-    if (!timeSynced) return;
-
+void AirRideWebServer::updateLeakMonitor() {
     unsigned long now = millis();
-    if (now - lastLeakSnapshotSave < LEAK_SNAPSHOT_INTERVAL) return;
 
-    // Only save when all bags are holding (not actively inflating/deflating)
+    // Demo and real readings must never be compared with each other
+    if (!leakLoaded || leakDemo != demoMode) {
+        bool switched = leakLoaded;
+        leakMonitor.clear(demoMode);
+        if (!demoMode) loadLeakBaselines();
+        leakLoaded = true;
+        leakDemo = demoMode;
+        // Let readings from the other mode leave the smoothing buffers
+        leakModeSince = switched ? now : now - LEAK_MODE_SWITCH_MS;
+    }
+    if (now - leakModeSince < LEAK_MODE_SWITCH_MS) return;
+
+    uint32_t epoch = currentEpoch();
+    bool airUsed = compressor->isRunning();
     for (int i = 0; i < NUM_BAGS; i++) {
-        if (!bags[i].isHolding()) return;
+        if (bags[i].isInflating()) airUsed = true;
+        leakMonitor.update(i, bags[i].getPressure(), bags[i].getTargetPressure(),
+                           !bags[i].isHolding(), now, epoch);
     }
+    // The simulated tank always loses pressure quickly, to exercise the pumps.
+    // Only treat that as a leak while a tank leak is being simulated.
+    if (demoMode && simLeakTarget != LEAK_SENSOR_TANK) airUsed = true;
+    leakMonitor.update(LEAK_SENSOR_TANK, *tankPressure, 0, airUsed, now, epoch);
 
-    // Need at least one sensor with meaningful pressure
-    bool hasPressure = (*tankPressure > LEAK_MIN_SNAPSHOT_PSI);
-    if (!hasPressure) {
-        for (int i = 0; i < NUM_BAGS; i++) {
-            if (bags[i].getPressure() > LEAK_MIN_SNAPSHOT_PSI) {
-                hasPressure = true;
-                break;
-            }
-        }
-    }
-    if (!hasPressure) return;
-
-    saveLeakSnapshot();
+    if (leakMonitor.takeDirty() && !demoMode) saveLeakBaselines();
 }
 
 void AirRideWebServer::handleLeakStatus() {
-    // Handle reset
     if (server.hasArg("reset") && server.arg("reset") == "1") {
-        EEPROM.write(EEPROM_ADDR_LEAK_FLAG, 0);
-        EEPROM.commit();
-        leakSnapshotValid = false;
-        leakSnapshotEpoch = 0;
-        Serial.println("[WEB] /leak RESET — snapshot cleared");
+        leakMonitor.reset(); // Stored by the next updateLeakMonitor()
+        Serial.println("[WEB] /leak RESET — baselines cleared");
         server.send(200, "application/json", "{\"valid\":false}");
         return;
     }
 
-    if (!leakSnapshotValid || !timeSynced) {
-        server.send(200, "application/json", "{\"valid\":false}");
-        return;
-    }
+    uint32_t epoch = currentEpoch();
+    bool valid = false;
+    uint32_t elapsed = 0; // Age of the oldest baseline
+    String snapshot, current, rates, status;
 
-    time_t now = time(NULL);
-    long elapsed = (long)now - (long)leakSnapshotEpoch;
-    if (elapsed < 0) elapsed = 0;
-    float elapsedHours = elapsed / 3600.0;
-
-    float current[5];
-    current[0] = bags[FRONT_LEFT].getPressure();
-    current[1] = bags[FRONT_RIGHT].getPressure();
-    current[2] = bags[REAR_LEFT].getPressure();
-    current[3] = bags[REAR_RIGHT].getPressure();
-    current[4] = *tankPressure;
-
-    String json = "{\"valid\":true,\"elapsed\":";
-    json += String(elapsed);
-
-    json += ",\"snapshot\":[";
-    for (int i = 0; i < 5; i++) {
-        if (i > 0) json += ",";
-        json += String(leakSnapshotPressures[i], 1);
-    }
-
-    json += "],\"current\":[";
-    for (int i = 0; i < 5; i++) {
-        if (i > 0) json += ",";
-        json += String(current[i], 1);
-    }
-
-    json += "],\"rates\":[";
-    for (int i = 0; i < 5; i++) {
-        if (i > 0) json += ",";
-        float drop = leakSnapshotPressures[i] - current[i];
-        float rate = (elapsedHours > 0.01) ? (drop / elapsedHours) : 0.0;
-        json += String(rate, 2);
-    }
-
-    json += "],\"status\":[";
-    for (int i = 0; i < 5; i++) {
-        if (i > 0) json += ",";
-        float drop = leakSnapshotPressures[i] - current[i];
-        float rate = (elapsedHours > 0.01) ? (drop / elapsedHours) : 0.0;
-        // Sensors that weren't pressurized are always "ok"
-        if (leakSnapshotPressures[i] < LEAK_MIN_SNAPSHOT_PSI) {
-            json += "0";
-        } else if (drop >= LEAK_ALERT_DROP_PSI || rate >= LEAK_ALERT_RATE_PSI_HR) {
-            json += "2"; // leak (either large total drop OR high rate)
-        } else if (drop >= LEAK_WARN_DROP_PSI || rate >= LEAK_WARN_RATE_PSI_HR) {
-            json += "1"; // warn (either moderate drop OR elevated rate)
-        } else {
-            json += "0"; // ok
+    for (int i = 0; i < LEAK_NUM_SENSORS; i++) {
+        float psi = (i == LEAK_SENSOR_TANK) ? *tankPressure : bags[i].getPressure();
+        LeakReport r = leakMonitor.report(i, psi, epoch);
+        if (r.valid) {
+            valid = true;
+            if (r.elapsed > elapsed) elapsed = r.elapsed;
         }
+        const char* sep = (i > 0) ? "," : "";
+        snapshot += sep + String(r.baselinePsi, 1);
+        current += sep + String(psi, 1);
+        rates += sep + String(r.rate, 2);
+        status += sep + String((int)r.level); // 0=ok, 1=warn, 2=leak
     }
-    json += "]}";
 
+    if (!valid) {
+        server.send(200, "application/json", "{\"valid\":false}");
+        return;
+    }
+
+    String json = "{\"valid\":true,\"elapsed\":" + String(elapsed);
+    json += ",\"snapshot\":[" + snapshot;
+    json += "],\"current\":[" + current;
+    json += "],\"rates\":[" + rates;
+    json += "],\"status\":[" + status + "]}";
     server.send(200, "application/json", json);
 }
 
@@ -955,6 +887,10 @@ void AirRideWebServer::saveCalibrationToEEPROM() {
         EEPROM.put(addr + 8, cal.refResistor);
     }
 
+    // In demo mode the leak monitor doesn't hold the stored baselines, but
+    // those were measured on the old scale too
+    if (demoMode) EEPROM.write(EEPROM_ADDR_LEAK_FLAG, 0);
+
     EEPROM.commit();
     Serial.println("Calibration saved to EEPROM");
 }
@@ -983,10 +919,16 @@ void AirRideWebServer::handleCalibration() {
 
         bool changed = false;
 
+        // Zero and span use the live reading, which is simulated in demo mode
+        if (demoMode && (server.hasArg("zero") || server.hasArg("span_raw"))) {
+            server.send(409, "application/json", "{\"error\":\"Turn demo mode off before calibrating\"}");
+            return;
+        }
+
         // Zero calibration: offset = -rawPsi (so rawPsi reads as 0)
         if (server.hasArg("zero")) {
             float rawPsi = server.arg("zero").toFloat();
-            cal.offset = -rawPsi * cal.gain;
+            calibrateZero(cal, rawPsi);
             changed = true;
             Serial.print("[CAL] Zero sensor ");
             Serial.print(sensor);
@@ -1000,20 +942,19 @@ void AirRideWebServer::handleCalibration() {
         if (server.hasArg("span_raw") && server.hasArg("span_ref")) {
             float spanRaw = server.arg("span_raw").toFloat();
             float spanRef = server.arg("span_ref").toFloat();
-            if (spanRaw > 0.1) {
-                cal.gain = spanRef / spanRaw;
-                // Recalculate offset if zero was set before
-                // offset stays as-is since it's applied after gain
-                changed = true;
-                Serial.print("[CAL] Span sensor ");
-                Serial.print(sensor);
-                Serial.print(" raw=");
-                Serial.print(spanRaw, 1);
-                Serial.print(" ref=");
-                Serial.print(spanRef, 1);
-                Serial.print(" -> gain=");
-                Serial.println(cal.gain, 4);
+            if (!calibrateSpan(cal, spanRaw, spanRef)) {
+                server.send(400, "application/json", "{\"error\":\"Pressure too low for span calibration\"}");
+                return;
             }
+            changed = true;
+            Serial.print("[CAL] Span sensor ");
+            Serial.print(sensor);
+            Serial.print(" raw=");
+            Serial.print(spanRaw, 1);
+            Serial.print(" ref=");
+            Serial.print(spanRef, 1);
+            Serial.print(" -> gain=");
+            Serial.println(cal.gain, 4);
         }
 
         // Direct set: offset, gain, refResistor
@@ -1042,7 +983,10 @@ void AirRideWebServer::handleCalibration() {
                 tankCalibrated = (cal.offset != 0.0 || cal.gain != 1.0 || cal.refResistor != REFERENCE_RESISTOR);
             } else {
                 bags[sensor - 1].setCalibration(cal);
+                bags[sensor - 1].resyncPressure();
             }
+            // Old baseline was measured on the old scale (monitor order: bags, tank)
+            leakMonitor.resetSensor(sensor == 0 ? LEAK_SENSOR_TANK : sensor - 1);
 
             // Save to EEPROM
             saveCalibrationToEEPROM();
@@ -1105,7 +1049,9 @@ void AirRideWebServer::handleCalibrationReset() {
             tankCalibrated = false;
         } else {
             bags[sensor - 1].setCalibration(defaults);
+            bags[sensor - 1].resyncPressure();
         }
+        leakMonitor.resetSensor(sensor == 0 ? LEAK_SENSOR_TANK : sensor - 1);
 
         Serial.print("[CAL] Reset sensor ");
         Serial.println(sensor);
@@ -1116,7 +1062,9 @@ void AirRideWebServer::handleCalibrationReset() {
         tankCalibrated = false;
         for (int i = 0; i < NUM_BAGS; i++) {
             bags[i].setCalibration(defaults);
+            bags[i].resyncPressure();
         }
+        leakMonitor.reset();
         Serial.println("[CAL] All sensors reset to factory defaults");
     }
 

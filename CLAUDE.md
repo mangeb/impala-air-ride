@@ -22,7 +22,7 @@ Air ride suspension controller for a 1964 Chevrolet Impala with WiFi mobile cont
 - **Platform**: ESP32-S3
 - **Language**: C/C++ (Arduino)
 - **Build**: PlatformIO
-- **WiFi**: Built-in AP mode (SSID: Impala64)
+- **WiFi**: Built-in AP mode (SSID and password set in `include/secrets.h`)
 
 ## Project Structure
 
@@ -32,6 +32,7 @@ Air ride suspension controller for a 1964 Chevrolet Impala with WiFi mobile cont
 │   ├── include/            # Headers; config.h has the pins and limits
 │   ├── html/               # React web UI
 │   ├── docs/SCHEMATIC.txt
+│   ├── test/               # Logic tests that run on a PC
 │   ├── build.sh            # UI, C header, then firmware
 │   └── flash.sh            # Upload over USB (macOS)
 │
@@ -68,6 +69,7 @@ pio run              # Build firmware
 pio run -t upload    # Upload to board
 pio device monitor   # Serial monitor
 
+./test/run.sh        # Leak and calibration logic tests, no board needed
 ./build.sh           # Rebuild UI, C header and firmware
 ```
 
@@ -75,8 +77,9 @@ After changing anything in `html/`, run `html/build_header.sh` and commit `inclu
 
 ## WiFi Control
 
-- **SSID**: Impala64
-- **Password**: airride1964
+- Copy `esp32-full/include/secrets.example.h` to `include/secrets.h` (ignored by git). The firmware won't compile without it.
+- Set a unique AP SSID/password and a unique OTA password.
+- Never commit `secrets.h` or print passwords over serial.
 - **IP**: 192.168.4.1 (default AP IP)
 
 ### Presets
