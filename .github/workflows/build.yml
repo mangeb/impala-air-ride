@@ -39,6 +39,14 @@ jobs:
         working-directory: esp32-full
       - run: pio run --project-dir esp32-full
 
+  control-logic:
+    name: Control logic test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: esp32-full/test/host/run.sh
+
   ui:
     name: Web UI
     runs-on: ubuntu-latest

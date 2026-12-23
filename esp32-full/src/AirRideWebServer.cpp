@@ -58,6 +58,7 @@ void AirRideWebServer::begin() {
     server.on("/s", HTTP_GET, [this]() { handleStatus(); });
     server.on("/b", HTTP_GET, [this]() { handleBag(); });
     server.on("/bh", HTTP_GET, [this]() { handleBagHold(); });
+    server.on("/hb", HTTP_GET, [this]() { handleHoldRefresh(); });
     server.on("/bt", HTTP_GET, [this]() { handleBagTarget(); });
     server.on("/p", HTTP_GET, [this]() { handlePreset(); });
     server.on("/sp", HTTP_GET, [this]() { handleSavePreset(); });
@@ -149,6 +150,15 @@ void AirRideWebServer::handleStatus() {
     json += ",\"demo\":";
     json += demoMode ? "true" : "false";
 
+    // Safety faults: [tank, FL, FR, RL, RR] sensors, and pump run limit
+    json += ",\"sensorFaults\":[";
+    json += tankHealth.faulted() ? "true" : "false";
+    for (int i = 0; i < NUM_BAGS; i++) {
+        json += bags[i].isSensorFault() ? ",true" : ",false";
+    }
+    json += "],\"pumpFault\":";
+    json += compressor->isRunFault() ? "true" : "false";
+
     // Current preset values (may be customized)
     json += ",\"presets\":[";
     for (int p = 0; p < NUM_PRESETS; p++) {
@@ -236,12 +246,8 @@ void AirRideWebServer::handleBag() {
             if (dir > 0) {
                 // Check tank lockout before inflating
                 if (!tankLockout) {
-                    bags[bagNum].inflate();
-                    // Move target ahead so updateTargetTracking doesn't fight manual control
+                    bags[bagNum].startManual(true);
                     float current = bags[bagNum].getPressure();
-                    if (bags[bagNum].getTargetPressure() <= current) {
-                        bags[bagNum].setTargetPressure(MAX_BAG_PSI);
-                    }
                     Serial.print(" cur=");
                     Serial.print(current, 1);
                     Serial.println(" OK");
@@ -249,12 +255,8 @@ void AirRideWebServer::handleBag() {
                     Serial.println(" BLOCKED (tank lockout)");
                 }
             } else {
-                bags[bagNum].deflate();
-                // Move target down so updateTargetTracking doesn't fight manual control
+                bags[bagNum].startManual(false);
                 float current = bags[bagNum].getPressure();
-                if (bags[bagNum].getTargetPressure() >= current) {
-                    bags[bagNum].setTargetPressure(MIN_BAG_PSI);
-                }
                 Serial.print(" cur=");
                 Serial.print(current, 1);
                 Serial.println(" OK");
@@ -272,9 +274,8 @@ void AirRideWebServer::handleBagHold() {
         int bagNum = server.arg("n").toInt();
         if (bagNum >= 0 && bagNum < NUM_BAGS) {
             lastManualAction = millis();
-            bags[bagNum].hold();
+            bags[bagNum].stopAndLock();
             float lockedPsi = bags[bagNum].getPressure();
-            bags[bagNum].setTargetPressure(lockedPsi);
             Serial.print("[WEB] /bh RELEASE bag=");
             Serial.print(bagNum);
             Serial.print(" locked at ");
@@ -283,6 +284,17 @@ void AirRideWebServer::handleBagHold() {
         }
     }
     handleStatus();
+}
+
+void AirRideWebServer::handleHoldRefresh() {
+    int mask = server.arg("m").toInt();
+    for (int i = 0; i < NUM_BAGS; i++) {
+        if ((mask & (1 << i)) && bags[i].isManual()) {
+            bags[i].renewManual();
+            lastManualAction = millis();  // Keep level mode paused while held
+        }
+    }
+    server.send(204);
 }
 
 void AirRideWebServer::handleBagTarget() {
@@ -1131,6 +1143,9 @@ void AirRideWebServer::handleNotFound() {
 }
 
 void AirRideWebServer::updateTankLockout(float tankPressure) {
+    // Unknown tank pressure counts as empty: a bag could drain back into the tank
+    if (tankHealth.faulted()) tankPressure = 0;
+
     // Hysteresis: lock out at TANK_CUTOFF_PSI, resume at TANK_RESUME_PSI
     if (tankLockout) {
         if (tankPressure >= TANK_RESUME_PSI) {
@@ -1172,8 +1187,8 @@ void AirRideWebServer::updateLevelMode() {
             // Match front left and right
             float frontAvg = (fl + fr) / 2.0;
             if (abs(fl - fr) > LEVEL_TOLERANCE_PSI) {
-                bags[FRONT_LEFT].setTargetPressure(frontAvg);
-                bags[FRONT_RIGHT].setTargetPressure(frontAvg);
+                bags[FRONT_LEFT].setTargetPressure(frontAvg, false);
+                bags[FRONT_RIGHT].setTargetPressure(frontAvg, false);
             }
             break;
         }
@@ -1181,8 +1196,8 @@ void AirRideWebServer::updateLevelMode() {
             // Match rear left and right
             float rearAvg = (rl + rr) / 2.0;
             if (abs(rl - rr) > LEVEL_TOLERANCE_PSI) {
-                bags[REAR_LEFT].setTargetPressure(rearAvg);
-                bags[REAR_RIGHT].setTargetPressure(rearAvg);
+                bags[REAR_LEFT].setTargetPressure(rearAvg, false);
+                bags[REAR_RIGHT].setTargetPressure(rearAvg, false);
             }
             break;
         }
@@ -1191,12 +1206,12 @@ void AirRideWebServer::updateLevelMode() {
             float frontAvg = (fl + fr) / 2.0;
             float rearAvg = (rl + rr) / 2.0;
             if (abs(fl - fr) > LEVEL_TOLERANCE_PSI) {
-                bags[FRONT_LEFT].setTargetPressure(frontAvg);
-                bags[FRONT_RIGHT].setTargetPressure(frontAvg);
+                bags[FRONT_LEFT].setTargetPressure(frontAvg, false);
+                bags[FRONT_RIGHT].setTargetPressure(frontAvg, false);
             }
             if (abs(rl - rr) > LEVEL_TOLERANCE_PSI) {
-                bags[REAR_LEFT].setTargetPressure(rearAvg);
-                bags[REAR_RIGHT].setTargetPressure(rearAvg);
+                bags[REAR_LEFT].setTargetPressure(rearAvg, false);
+                bags[REAR_RIGHT].setTargetPressure(rearAvg, false);
             }
             break;
         }

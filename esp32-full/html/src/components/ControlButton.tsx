@@ -23,6 +23,7 @@ export const ControlButton: React.FC<ControlButtonProps> = ({
       onMouseLeave={onPressEnd}
       onTouchStart={(e) => { e.preventDefault(); onPressStart(); }}
       onTouchEnd={(e) => { e.preventDefault(); onPressEnd(); }}
+      onTouchCancel={onPressEnd}
       className={`
         relative w-9 h-9 sm:w-14 sm:h-14 rounded-lg border-2 border-black/40 flex flex-col items-center justify-center
         bg-gradient-to-br from-white via-impala-chrome to-impala-silver

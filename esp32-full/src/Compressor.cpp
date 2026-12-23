@@ -1,4 +1,5 @@
 #include "Compressor.h"
+#include "Outputs.h"
 #include <EEPROM.h>
 
 Compressor::Compressor(uint8_t p1Pin, uint8_t p2Pin)
@@ -12,6 +13,9 @@ Compressor::Compressor(uint8_t p1Pin, uint8_t p2Pin)
       lastSwitchTime(0),
       filling(false),
       bothPumpsActive(false),
+      wasRunning(false),
+      runStart(0),
+      runFault(false),
       pump1RuntimeMs(0),
       pump2RuntimeMs(0),
       lastRuntimeUpdate(0),
@@ -21,10 +25,9 @@ Compressor::Compressor(uint8_t p1Pin, uint8_t p2Pin)
 }
 
 void Compressor::begin() {
-    pinMode(pump1Pin, OUTPUT);
-    pinMode(pump2Pin, OUTPUT);
-
     // Ensure pumps are off at startup
+    initOutput(pump1Pin);
+    initOutput(pump2Pin);
     setPump1(false);
     setPump2(false);
 
@@ -34,11 +37,26 @@ void Compressor::begin() {
     loadRuntimeFromEEPROM();
 }
 
-void Compressor::update(float tankPressure) {
+void Compressor::stopNow() {
+    filling = false;
+    setPump1(false);
+    setPump2(false);
+}
+
+void Compressor::update(float tankPressure, bool tankSensorFault) {
     // Update runtime counters
     updateRuntime();
 
-    switch (currentMode) {
+    // Manual modes also stop at tank maximum, then return to automatic
+    if (tankPressure >= TANK_MAX_PSI && currentMode != PUMP_AUTO && currentMode != PUMP_OFF) {
+        Serial.println("[SAFETY] Tank at maximum - pumps back to AUTO");
+        setMode(PUMP_AUTO);
+    }
+
+    // Never pump without a working tank sensor, or after a run-time fault
+    if (tankSensorFault || runFault) {
+        stopNow();
+    } else switch (currentMode) {
         case PUMP_AUTO:
             runAutoMode(tankPressure);
             break;
@@ -63,6 +81,16 @@ void Compressor::update(float tankPressure) {
             setPump2(true);
             break;
     }
+
+    // Limit continuous running: catches a stuck sensor, big leak or dead pump
+    if (isRunning() && !wasRunning) {
+        runStart = millis();
+    } else if (isRunning() && millis() - runStart > PUMP_MAX_RUN_MS) {
+        runFault = true;
+        stopNow();
+        Serial.println("[SAFETY] Pumps ran too long - turn pumps off and on to retry");
+    }
+    wasRunning = isRunning();
 
     // Periodically save runtime to EEPROM (every 5 minutes)
     if (millis() - lastEEPROMSave > 300000) {
@@ -149,6 +177,7 @@ void Compressor::runAutoMode(float tankPressure) {
 }
 
 void Compressor::setMode(PumpMode mode) {
+    if (mode != PUMP_OFF) runFault = false;
     if (mode != currentMode) {
         Serial.print("[PUMP] Mode changed to ");
         const char* names[] = {"AUTO", "OFF", "BOTH", "P1 ONLY", "P2 ONLY"};
@@ -173,7 +202,7 @@ void Compressor::setPump1(bool on) {
         Serial.println(on ? "ON" : "OFF");
     }
     pump1On = on;
-    digitalWrite(pump1Pin, on ? RELAY_ON : RELAY_OFF);
+    driveOutput(pump1Pin, on);
 }
 
 void Compressor::setPump2(bool on) {
@@ -182,7 +211,7 @@ void Compressor::setPump2(bool on) {
         Serial.println(on ? "ON" : "OFF");
     }
     pump2On = on;
-    digitalWrite(pump2Pin, on ? RELAY_ON : RELAY_OFF);
+    driveOutput(pump2Pin, on);
 }
 
 const char* Compressor::getModeString() const {
@@ -200,6 +229,8 @@ void Compressor::updateRuntime() {
     unsigned long currentTime = millis();
     unsigned long elapsed = currentTime - lastRuntimeUpdate;
     lastRuntimeUpdate = currentTime;
+
+    if (demoMode) return;  // Simulated running isn't pump wear
 
     if (pump1On) {
         pump1RuntimeMs += elapsed;
