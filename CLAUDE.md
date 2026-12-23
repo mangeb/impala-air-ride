@@ -98,9 +98,6 @@ arduino-cli upload -p /dev/ttyUSB0 --fqbn esp32:esp32:esp32 .
 pio run              # Build
 pio run -t upload    # Upload to board
 pio device monitor   # Serial monitor
-
-# Leak and calibration logic tests (runs on a PC)
-esp32-full/test/run.sh
 ```
 
 ## WiFi Control
