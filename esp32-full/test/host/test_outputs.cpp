@@ -34,7 +34,7 @@ static String get(const char* u) { return WebServer::instance->get(u); }
 static void serial(const char* s) { while (*s) Serial.in.push_back(*s++); run(50); }
 
 // Back to a quiet, real-sensor state
-static void fresh(float bagsPsi = 60, float tankPsi = 140) {
+static void fresh(float bagsPsi = 60, float tankPsi = 130) {
     setAll(bagsPsi, tankPsi);
     setDemoMode(true);
     setDemoMode(false);
@@ -45,7 +45,7 @@ static void fresh(float bagsPsi = 60, float tankPsi = 140) {
 }
 
 int main() {
-    setAll(60, 140);
+    setAll(60, 130);
     setup();
 
     puts("boot: no relay pulse, demo mode on");
@@ -61,7 +61,7 @@ int main() {
     CHECK(!anyOn());
 
     puts("leaving demo: nothing moves, targets come from real sensors");
-    setAll(20, 140);
+    setAll(20, 130);
     get("/demo");
     run(3000);
     CHECK(!anyOn());
@@ -161,6 +161,24 @@ int main() {
     CHECK(on(PUMP_1_PIN) && on(PUMP_2_PIN));
     setPsi(TANK_PRESSURE_PIN, 151); run(1000);
     CHECK(!on(PUMP_1_PIN) && !on(PUMP_2_PIN));
+
+    puts("pumps stop with a tank sender that reads 5% low");
+    fresh();
+    setPsi(TANK_PRESSURE_PIN, 90); run(1000);
+    CHECK(on(PUMP_1_PIN) || on(PUMP_2_PIN));
+    setPsi(TANK_PRESSURE_PIN, 150 * 0.95); run(1000);
+    CHECK(!on(PUMP_1_PIN) && !on(PUMP_2_PIN));
+
+    puts("same preset again retries after a solenoid timeout");
+    fresh();
+    get("/p?n=2"); run(SOLENOID_TIMEOUT_MS + 1000);
+    CHECK(!anyOn() && bags[0].isSolenoidTimedOut());
+    run(5000);
+    CHECK(!anyOn());  // Never retries by itself
+    get("/p?n=2"); run(300);
+    CHECK(on(FRONT_LEFT_INFLATE_PIN) && on(REAR_RIGHT_INFLATE_PIN));
+    run(SOLENOID_TIMEOUT_MS + 1000);
+    CHECK(!anyOn());  // The retry has the same limit
 
     puts("level mode cannot clear a solenoid timeout");
     fresh();

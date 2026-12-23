@@ -96,7 +96,11 @@
 
 // Tank pressure range - pumps maintain this automatically
 #define TANK_MIN_PSI            100.0  // Pumps turn ON below this
-#define TANK_MAX_PSI            150.0  // Pumps turn OFF at this
+// Keep TANK_MAX_PSI below SENSOR_MAX_PSI: readings can't go above full scale, so
+// a sender that reads slightly low would never reach it and the pumps would not stop.
+#define TANK_MAX_PSI            140.0  // Pumps turn OFF at this
+
+static_assert(TANK_MAX_PSI <= SENSOR_MAX_PSI - 10, "Pump cutoff too close to sensor full scale");
 
 // Pump operation thresholds
 #define PUMP_BOTH_ON_THRESHOLD  70.0   // Both pumps run below this PSI
