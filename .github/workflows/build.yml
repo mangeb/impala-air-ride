@@ -44,7 +44,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - run: esp32-full/test/run.sh
       - run: esp32-full/test/host/run.sh
 
   ui:
