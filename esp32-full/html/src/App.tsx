@@ -10,6 +10,7 @@ import { Gauge } from './components/Gauge';
 import { HorizontalGauge } from './components/HorizontalGauge';
 import { ControlButton } from './components/ControlButton';
 import { LevelControl } from './components/LevelControl';
+import { StatusBanner } from './components/StatusBanner';
 import { ImpalaSSLogo } from './components/ImpalaSSLogo';
 import { airService } from './services/airService';
 import { SystemState, Corner, LeakStatus, TankMaintStatus } from './types';
@@ -150,8 +151,17 @@ export default function App() {
     }
   }, []);
 
+  // Release everything if the browser goes to the background mid-press
+  useEffect(() => {
+    const releaseAll = () => { if (document.hidden) handleControl('ALL', 'up', false); };
+    document.addEventListener('visibilitychange', releaseAll);
+    return () => document.removeEventListener('visibilitychange', releaseAll);
+  }, [handleControl]);
+
   return (
     <div className="h-screen h-dvh w-full max-w-6xl mx-auto flex flex-col bg-impala-black shadow-2xl relative overflow-hidden font-sans vinyl-texture sm:rounded-[3rem] sm:my-4 lg:my-8 sm:h-[95dvh] lg:h-[90dvh] sm:border-8 sm:border-black/40">
+      <StatusBanner state={state} />
+
       {/* Main Content Area - Scroll Snapping Enabled */}
       <main ref={mainRef} className="flex-1 overflow-y-auto relative snap-y snap-mandatory scroll-smooth overscroll-none">
         {/* Unit 1: Gauges, Tank, and Master Controls */}
@@ -159,7 +169,7 @@ export default function App() {
           {/* Engine-Turned Aluminum Panel for Gauges and Controls */}
           <div className="engine-turned rounded-[1.25rem] sm:rounded-[2.5rem] p-1.5 sm:p-8 border-2 sm:border-4 border-black/90 shadow-[0_15px_40px_rgba(0,0,0,0.9)] relative overflow-hidden flex-1 flex flex-col justify-center">
             <div className="absolute inset-0 bg-gradient-to-br from-white/30 via-transparent to-black/20 pointer-events-none" />
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-1 sm:gap-x-4 lg:gap-x-8 gap-y-1 sm:gap-y-12 relative z-10 items-center justify-items-center">
+            <div className={`${state.connected ? '' : 'opacity-40 grayscale'} grid grid-cols-2 lg:grid-cols-4 gap-x-1 sm:gap-x-4 lg:gap-x-8 gap-y-1 sm:gap-y-12 relative z-10 items-center justify-items-center`}>
               {[
                 { id: 'FL' as Corner, label: 'Front Left' },
                 { id: 'FR' as Corner, label: 'Front Right' },
@@ -185,6 +195,7 @@ export default function App() {
                 onMouseLeave={() => handleControl('ALL', 'up', false)}
                 onTouchStart={(e) => { e.preventDefault(); handleControl('ALL', 'up', true); }}
                 onTouchEnd={(e) => { e.preventDefault(); handleControl('ALL', 'up', false); }}
+                onTouchCancel={() => handleControl('ALL', 'up', false)}
                 className="flex items-center gap-1.5 sm:gap-3 px-3 py-1.5 sm:px-6 sm:py-3 rounded-xl bg-gradient-to-b from-white via-impala-chrome to-impala-silver border-2 border-black/40 shadow-[0_4px_6px_rgba(0,0,0,0.6),inset_0_1px_1px_rgba(255,255,255,0.8)] transition-all active:shadow-inner active:brightness-90"
               >
                 <div className="bg-black rounded-md p-0.5 sm:p-1 shadow-inner">
@@ -200,6 +211,7 @@ export default function App() {
                 onMouseLeave={() => handleControl('ALL', 'down', false)}
                 onTouchStart={(e) => { e.preventDefault(); handleControl('ALL', 'down', true); }}
                 onTouchEnd={(e) => { e.preventDefault(); handleControl('ALL', 'down', false); }}
+                onTouchCancel={() => handleControl('ALL', 'down', false)}
                 className="flex items-center gap-1.5 sm:gap-3 px-3 py-1.5 sm:px-6 sm:py-3 rounded-xl bg-gradient-to-b from-white via-impala-chrome to-impala-silver border-2 border-black/40 shadow-[0_4px_6px_rgba(0,0,0,0.6),inset_0_1px_1px_rgba(255,255,255,0.8)] transition-all active:shadow-inner active:brightness-90"
               >
                 <div className="bg-black rounded-md p-0.5 sm:p-1 shadow-inner">

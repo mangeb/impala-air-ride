@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include "config.h"
+#include "SensorHealth.h"
 
 // RideTech Big Red valve states
 enum ValveState {
@@ -28,6 +29,17 @@ class AirBag {
     void deflate();   // Open deflate solenoid (bag to atmosphere)
     void hold();      // Close both solenoids (maintain pressure)
 
+    void stopAndLock();  // Close both solenoids and make the current pressure the target
+    void reseed();       // Refill the pressure buffer (after switching demo mode)
+
+    // Hold-to-move control: stops by itself unless renewed
+    void startManual(bool up);
+    void renewManual();
+    bool isManual() const { return manualActive; }
+
+    // Shorted or disconnected pressure sensor
+    bool isSensorFault() const { return health.faulted(); }
+
     // State checks
     ValveState getState() const { return state; }
     bool isInflating() const { return state == VALVE_INFLATE; }
@@ -37,7 +49,8 @@ class AirBag {
     bool isAtMaxPressure() const { return currentPressure >= MAX_BAG_PSI; }
 
     // Target pressure control
-    void setTargetPressure(float psi);
+    // Automatic callers pass userRequest=false so they can't clear a solenoid timeout
+    void setTargetPressure(float psi, bool userRequest = true);
     float getTargetPressure() const { return targetPressure; }
 
     // Solenoid timeout protection
@@ -68,6 +81,15 @@ class AirBag {
     unsigned long solenoidOnStartTime;
     bool solenoidTimedOut;
     unsigned long timeoutCooldownStart;
+
+    // Hold-to-move state
+    bool manualActive;
+    unsigned long manualLastSeen;
+
+    SensorHealth health;
+    bool wasFaulted;
+
+    void writeValves();
 
     // Pressure smoothing buffer
     float pressureBuffer[PRESSURE_SAMPLES];

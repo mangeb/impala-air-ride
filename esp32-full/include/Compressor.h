@@ -18,7 +18,11 @@ class Compressor {
     Compressor(uint8_t pump1Pin, uint8_t pump2Pin);
 
     void begin();
-    void update(float tankPressure);
+    void update(float tankPressure, bool tankSensorFault);
+    void stopNow();  // Pumps off immediately, without waiting for update()
+
+    // Pumps ran for PUMP_MAX_RUN_MS without finishing. Cleared by setMode().
+    bool isRunFault() const { return runFault; }
 
     // Manual overrides
     void setMode(PumpMode mode);
@@ -70,6 +74,11 @@ class Compressor {
 
     // Fill cycle hysteresis: true while actively filling, prevents rapid on/off cycling
     bool filling;
+
+    // Maximum continuous run
+    bool wasRunning;
+    unsigned long runStart;
+    bool runFault;
 
     // Runtime tracking
     unsigned long pump1RuntimeMs;

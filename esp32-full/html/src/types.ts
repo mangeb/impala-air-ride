@@ -25,6 +25,10 @@ export interface SystemState {
   presets?: TargetData[];
   tankMaint?: TankMaintStatus;
   simLeak?: SimLeakStatus;
+  demo?: boolean;
+  timeouts?: boolean[];      // [FL, FR, RL, RR] solenoid timed out
+  sensorFaults?: boolean[];  // [Tank, FL, FR, RL, RR]
+  pumpFault?: boolean;       // pumps hit the run-time limit
 }
 
 export interface LeakStatus {

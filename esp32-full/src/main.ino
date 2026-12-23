@@ -22,10 +22,12 @@
 #include <EEPROM.h>
 #include <ArduinoOTA.h>
 #include <esp_task_wdt.h>
+#include <esp_timer.h>
 #include "config.h"
 #include "AirBag.h"
 #include "Compressor.h"
 #include "AirRideWebServer.h"
+#include "Outputs.h"
 
 // ============================================
 // GLOBAL OBJECTS
@@ -44,22 +46,12 @@ Compressor compressor(PUMP_1_PIN, PUMP_2_PIN);
 float tankPressure = 0.0;
 
 // Runtime demo mode state (toggled via /demo endpoint)
-bool demoMode = true;           // Start in demo mode for bench testing
+bool demoMode = true;           // Start in demo mode; real outputs stay off until it is disabled
 float simTankPressure = DEMO_TANK_PSI;
 
 // Simulated leak state (toggled via /simleak endpoint)
 int simLeakTarget = -1;         // -1=none, 0-3=bag index, 4=tank
 float simLeakRate = SIM_LEAK_RATE_PSI_TICK;
-
-void setDemoMode(bool enabled) {
-    if (enabled && !demoMode) {
-        // Entering demo mode: initialize sim state from current readings
-        simTankPressure = tankPressure > 0 ? tankPressure : DEMO_TANK_PSI;
-    }
-    demoMode = enabled;
-    Serial.print("[DEMO] Simulation mode ");
-    Serial.println(enabled ? "ENABLED" : "DISABLED");
-}
 
 AirRideWebServer webServer(bags, &compressor, &tankPressure);
 
@@ -78,21 +70,92 @@ void processSerialCommand();
 void stopAllBags();
 void setupOTA();
 void setupWatchdog();
+void setupStallCutoff();
+void reseedTank();
 
 // Tank pressure smoothing
 float tankPressureBuffer[PRESSURE_SAMPLES];
 int tankBufferIndex = 0;
 bool tankBufferFilled = false;
 
+SensorHealth tankHealth;
+
 // Tank sensor calibration (sensor index 0)
 SensorCalibration tankCalibration = { 0.0, 1.0, REFERENCE_RESISTOR };
 bool tankCalibrated = false;
+
+// ============================================
+// OUTPUT SAFETY
+// ============================================
+
+// Turn everything off and keep it off until something new is requested
+void stopAllOutputs() {
+    webServer.setLevelMode(LEVEL_OFF);
+    for (int i = 0; i < NUM_BAGS; i++) {
+        bags[i].stopAndLock();
+    }
+    compressor.stopNow();
+}
+
+void setDemoMode(bool enabled) {
+    if (enabled == demoMode) return;
+
+    stopAllOutputs();
+    // Don't carry a forced-on pump mode or old fault across the switch
+    if (compressor.getMode() != PUMP_OFF) compressor.setMode(PUMP_AUTO);
+    if (enabled) {
+        // Entering demo mode: initialize sim state from current readings
+        simTankPressure = tankPressure > 0 ? tankPressure : DEMO_TANK_PSI;
+    } else {
+        simLeakTarget = -1;
+    }
+    demoMode = enabled;
+
+    // Replace every reading and target, so simulated pressures
+    // never become targets for the real bags
+    reseedTank();
+    for (int i = 0; i < NUM_BAGS; i++) {
+        bags[i].reseed();
+    }
+
+    Serial.print("[DEMO] Simulation mode ");
+    Serial.println(enabled ? "ENABLED" : "DISABLED");
+}
+
+// Runs outside the main loop. A blocked loop (stuck network write, hang) can't
+// close valves itself, so cut the pins here. The loop re-asserts them on return.
+volatile unsigned long lastLoopTime = 0;
+const uint8_t OUTPUT_PINS[] = {
+    FRONT_LEFT_INFLATE_PIN, FRONT_LEFT_DEFLATE_PIN, FRONT_RIGHT_INFLATE_PIN, FRONT_RIGHT_DEFLATE_PIN,
+    REAR_LEFT_INFLATE_PIN, REAR_LEFT_DEFLATE_PIN, REAR_RIGHT_INFLATE_PIN, REAR_RIGHT_DEFLATE_PIN,
+    PUMP_1_PIN, PUMP_2_PIN
+};
+
+void stallCutoff(void*) {
+    unsigned long last = lastLoopTime;
+    if (millis() - last > LOOP_STALL_CUTOFF_MS) {
+        for (uint8_t pin : OUTPUT_PINS) digitalWrite(pin, RELAY_OFF);
+    }
+}
+
+void setupStallCutoff() {
+    lastLoopTime = millis();
+    esp_timer_create_args_t args = {};
+    args.callback = stallCutoff;
+    args.name = "stall";
+    esp_timer_handle_t timer;
+    ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(timer, 100000));  // 100ms
+}
 
 // ============================================
 // SETUP
 // ============================================
 
 void setup() {
+    // Outputs off before anything else
+    for (uint8_t pin : OUTPUT_PINS) initOutput(pin);
+
     Serial.begin(SERIAL_BAUD_RATE);
     delay(1000); // Give serial time to connect
 
@@ -128,15 +191,8 @@ void setup() {
     // Setup watchdog timer
     setupWatchdog();
 
-    // Fill tank pressure buffer
-    for (int i = 0; i < PRESSURE_SAMPLES; i++) {
-        tankPressureBuffer[i] = readTankPressure();
-        delay(PRESSURE_SAMPLE_DELAY);
-    }
-    tankBufferFilled = true;
-
     // Initial tank reading
-    tankPressure = readTankPressureSmoothed();
+    reseedTank();
 
     // Check for maintenance warnings
     if (compressor.isMaintenanceDue()) {
@@ -160,6 +216,7 @@ void setup() {
     Serial.println(demoMode ? "ENABLED" : "DISABLED");
     Serial.println("System Ready");
     printHelp();
+    setupStallCutoff();
 }
 
 // ============================================
@@ -168,6 +225,7 @@ void setup() {
 
 void loop() {
     unsigned long currentTime = millis();
+    lastLoopTime = currentTime;
 
     // Reset watchdog
     esp_task_wdt_reset();
@@ -189,12 +247,10 @@ void loop() {
 
         // Update compressor (handles pump logic automatically)
         // Only run pump logic if pumps are enabled via override toggle
-        if (webServer.isPumpEnabled()) {
-            compressor.update(tankPressure);
-        } else {
+        if (!webServer.isPumpEnabled()) {
             compressor.setMode(PUMP_OFF);
-            compressor.update(tankPressure);
         }
+        compressor.update(tankPressure, tankHealth.faulted());
 
         // Update all bags (reads pressure, enforces safety limits, checks timeouts)
         for (int i = 0; i < NUM_BAGS; i++) {
@@ -220,10 +276,8 @@ void setupOTA() {
     ArduinoOTA.setPassword(OTA_PASSWORD);
 
     ArduinoOTA.onStart([]() {
-        // Stop all solenoids before OTA update
-        for (int i = 0; i < NUM_BAGS; i++) {
-            bags[i].hold();
-        }
+        // Stop everything now: the main loop doesn't run during an update
+        stopAllOutputs();
         compressor.setMode(PUMP_OFF);
         Serial.println("OTA Update starting...");
     });
@@ -297,6 +351,11 @@ float readTankPressure() {
     // Uses the chip's factory ADC calibration (raw counts are not linear to 3.3V)
     float voltage = analogReadMilliVolts(TANK_PRESSURE_PIN) / 1000.0f;
 
+    // Unusable sample: keep the last good pressure
+    if (!tankHealth.accept(voltage)) {
+        return tankPressure;
+    }
+
     // Convert voltage to resistance (VDO resistance-based sensor)
     // Uses per-sensor calibrated reference resistor value
     float resistance;
@@ -316,6 +375,25 @@ float readTankPressure() {
 
     // Apply calibration: correctedPsi = (rawPsi * gain) + offset
     return (rawPsi * tankCalibration.gain) + tankCalibration.offset;
+}
+
+void reseedTank() {
+    tankHealth.reset();
+    if (!demoMode) {
+        // Start from the first usable reading, not a leftover value
+        tankPressure = 0.0;
+        for (int i = 0; i < SENSOR_FAULT_SAMPLES; i++) {
+            tankPressure = readTankPressure();
+            if (tankHealth.lastGood()) break;
+        }
+    }
+    for (int i = 0; i < PRESSURE_SAMPLES; i++) {
+        tankPressureBuffer[i] = readTankPressure();
+        delay(PRESSURE_SAMPLE_DELAY);
+    }
+    tankBufferIndex = 0;
+    tankBufferFilled = true;
+    tankPressure = readTankPressureSmoothed();
 }
 
 float readTankPressureSmoothed() {
@@ -341,8 +419,8 @@ void updateTargetTracking() {
         float current = bags[i].getPressure();
         float target = bags[i].getTargetPressure();
 
-        // Skip if solenoid is timed out
-        if (bags[i].isSolenoidTimedOut()) {
+        // Skip if solenoid is timed out, a button is held, or the sensor failed
+        if (bags[i].isSolenoidTimedOut() || bags[i].isManual() || bags[i].isSensorFault()) {
             continue;
         }
 
@@ -373,6 +451,12 @@ void printStatus() {
     Serial.print("Tank: ");
     Serial.print(tankPressure, 1);
     Serial.print(" PSI");
+    if (tankHealth.faulted()) {
+        Serial.print(" [SENSOR FAULT]");
+    }
+    if (compressor.isRunFault()) {
+        Serial.print(" [PUMP RUN LIMIT]");
+    }
     if (webServer.isTankLockout()) {
         Serial.print(" [LOCKOUT]");
     }
@@ -435,7 +519,9 @@ void printStatus() {
         Serial.print(bags[i].getTargetPressure(), 0);
         Serial.print(" PSI");
 
-        if (bags[i].isSolenoidTimedOut()) {
+        if (bags[i].isSensorFault()) {
+            Serial.print(" [SENSOR FAULT]");
+        } else if (bags[i].isSolenoidTimedOut()) {
             Serial.print(" [TIMEOUT]");
         } else if (bags[i].isInflating()) {
             Serial.print(" [INFLATE]");
@@ -520,7 +606,7 @@ void processSerialCommand() {
             if (c < 0) break;
             int bagNum = c - '0';
             if (bagNum >= 0 && bagNum < NUM_BAGS) {
-                bags[bagNum].hold();
+                bags[bagNum].stopAndLock();
                 Serial.print("Holding ");
                 Serial.println(bags[bagNum].getName());
             }
@@ -719,7 +805,9 @@ void processSerialCommand() {
 }
 
 void stopAllBags() {
+    // Lock targets too, or target tracking reopens the valves
+    webServer.setLevelMode(LEVEL_OFF);
     for (int i = 0; i < NUM_BAGS; i++) {
-        bags[i].hold();
+        bags[i].stopAndLock();
     }
 }

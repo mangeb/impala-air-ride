@@ -111,6 +111,7 @@ class AirRideWebServer {
     void handleStatus();
     void handleBag();
     void handleBagHold();    // Hold button release
+    void handleHoldRefresh(); // Keep held buttons alive: /hb?m=<bag bitmask>
     void handleBagTarget();  // Set target for single bag: /bt?n=<bag>&t=<psi>
     void handlePreset();
     void handleSavePreset(); // Save current pressures to preset: /sp?n=<preset>&fl=&fr=&rl=&rr=

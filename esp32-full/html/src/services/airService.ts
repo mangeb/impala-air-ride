@@ -1,3 +1,5 @@
+import { SystemState } from '../types';
+
 // ESP32 serves the page, so use relative URLs (same origin)
 // When running in dev mode (Vite), fall back to env var or default IP
 const BASE_URL = import.meta.env.DEV
@@ -22,8 +24,27 @@ let simulatedState = {
   level: 0
 };
 
-// Simulation loop for offline/demo mode (runs at ~60fps)
+// Simulated pressures are for UI development only. On the car, a lost
+// connection must look like one, never like live readings.
+const SIMULATE_OFFLINE = import.meta.env.DEV;
+
+// Bags whose Rise/Drop button is held right now. The ESP32 closes a valve
+// unless its hold is refreshed, so a dropped phone stops the movement.
+const HOLD_REFRESH_MS = 300;  // Must stay well under MANUAL_HOLD_TIMEOUT_MS
+const heldBags = new Set<number>();
 setInterval(() => {
+  if (heldBags.size === 0) return;
+  let mask = 0;
+  heldBags.forEach(n => { mask |= 1 << n; });
+  fetch(`${BASE_URL}/hb?m=${mask}`, { signal: AbortSignal.timeout(1000) }).catch(() => {});
+}, HOLD_REFRESH_MS);
+
+// Status polls that must fail in a row before showing "not connected"
+const MAX_FAILED_POLLS = 3;
+let failedPolls = 0;
+
+// Simulation loop for offline development (runs at ~60fps)
+if (SIMULATE_OFFLINE) setInterval(() => {
   if (simulatedState.connected) return; // Skip simulation when ESP32 is live
 
   // 1. Tank Pressure Decay
@@ -121,11 +142,14 @@ function parseEsp32Status(data: any) {
     })) : undefined,
     tankMaint: data.tankMaint || undefined,
     simLeak: data.simLeak || undefined,
+    demo: data.demo || false,
+    sensorFaults: data.sensorFaults || [],
+    pumpFault: data.pumpFault || false,
   };
 }
 
 export const airService = {
-  async getStatus() {
+  async getStatus(): Promise<Partial<SystemState>> {
     try {
       const response = await fetch(`${BASE_URL}/s`, { signal: AbortSignal.timeout(1000) });
       if (!response.ok) throw new Error('Network response was not ok');
@@ -134,10 +158,13 @@ export const airService = {
       const sanitized = text.replace(/\bnan\b/gi, '0').replace(/\b-?inf\b/gi, '0');
       const data = JSON.parse(sanitized);
       simulatedState.connected = true;
+      failedPolls = 0;
       return parseEsp32Status(data);
     } catch (error) {
       simulatedState.connected = false;
-      return { ...simulatedState, presets: undefined };
+      if (SIMULATE_OFFLINE) return { ...simulatedState, presets: undefined };
+      // Keep the last real readings on screen, marked as not connected
+      return ++failedPolls >= MAX_FAILED_POLLS ? { connected: false } : {};
     }
   },
 
@@ -147,6 +174,7 @@ export const airService = {
     if (bagNum === undefined) return;
 
     if (active) {
+      heldBags.add(bagNum);
       // Start inflate/deflate: GET /b?n=<bag>&d=<dir>&h=1
       const dir = type === 'inflate' ? 1 : -1;
       try {
@@ -159,6 +187,8 @@ export const airService = {
         }
       }
     } else {
+      // Ignore stray releases (mouse passing over a button)
+      if (!heldBags.delete(bagNum)) return;
       // Release: GET /bh?n=<bag>
       try {
         await fetch(`${BASE_URL}/bh?n=${bagNum}`, { signal: AbortSignal.timeout(1000) });

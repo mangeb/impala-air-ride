@@ -1,4 +1,5 @@
 #include "AirBag.h"
+#include "Outputs.h"
 
 AirBag::AirBag(uint8_t pressurePin, uint8_t inflatePin, uint8_t deflatePin, const char* name)
     : pressureSensorPin(pressurePin),
@@ -11,6 +12,9 @@ AirBag::AirBag(uint8_t pressurePin, uint8_t inflatePin, uint8_t deflatePin, cons
       solenoidOnStartTime(0),
       solenoidTimedOut(false),
       timeoutCooldownStart(0),
+      manualActive(false),
+      manualLastSeen(0),
+      wasFaulted(false),
       bufferIndex(0),
       bufferFilled(false),
       calibrated(false) {
@@ -25,15 +29,27 @@ AirBag::AirBag(uint8_t pressurePin, uint8_t inflatePin, uint8_t deflatePin, cons
 }
 
 void AirBag::begin() {
-    pinMode(inflateSolenoidPin, OUTPUT);
-    pinMode(deflateSolenoidPin, OUTPUT);
-
     // Ensure both solenoids are off at startup (valves closed, bag holds)
-    digitalWrite(inflateSolenoidPin, RELAY_OFF);
-    digitalWrite(deflateSolenoidPin, RELAY_OFF);
+    initOutput(inflateSolenoidPin);
+    initOutput(deflateSolenoidPin);
     state = VALVE_HOLD;
 
+    reseed();
+}
+
+void AirBag::reseed() {
+    health.reset();
+    if (!demoMode) {
+        // Start from the first usable reading, not a leftover value
+        currentPressure = 0.0;
+        for (int i = 0; i < SENSOR_FAULT_SAMPLES; i++) {
+            currentPressure = readPressure();
+            if (health.lastGood()) break;
+        }
+    }
     resyncPressure();
+    wasFaulted = isSensorFault();
+    stopAndLock();
 }
 
 void AirBag::resyncPressure() {
@@ -64,13 +80,33 @@ void AirBag::update() {
     // Check solenoid timeout
     checkSolenoidTimeout();
 
+    // Sensor failed or came back: stop, and don't resume an old target
+    if (isSensorFault() != wasFaulted) {
+        wasFaulted = isSensorFault();
+        stopAndLock();
+        Serial.print("[SAFETY] ");
+        Serial.print(bagName);
+        Serial.println(wasFaulted ? " pressure sensor fault" : " pressure sensor OK");
+    }
+
+    // Held button no longer being refreshed
+    if (manualActive && millis() - manualLastSeen > MANUAL_HOLD_TIMEOUT_MS) {
+        stopAndLock();
+        Serial.print("[SAFETY] ");
+        Serial.print(bagName);
+        Serial.println(" hold expired - valve closed");
+    }
+
     // Safety checks - stop if at limits
     if (state == VALVE_INFLATE && isAtMaxPressure()) {
         hold();
     }
-    if (state == VALVE_DEFLATE && isAtMinPressure()) {
+    if (state == VALVE_DEFLATE && isAtMinPressure() && !isSensorFault()) {
         hold();
     }
+
+    // Re-assert outputs in case the loop-stall cutoff turned them off
+    writeValves();
 }
 
 float AirBag::readPressure() {
@@ -116,6 +152,11 @@ float AirBag::readPressure() {
 
     // Uses the chip's factory ADC calibration (raw counts are not linear to 3.3V)
     float voltage = analogReadMilliVolts(pressureSensorPin) / 1000.0f;
+
+    // Unusable sample: keep the last good pressure
+    if (!health.accept(voltage)) {
+        return currentPressure;
+    }
 
     // Convert voltage to resistance using voltage divider formula
     float resistance = resistanceFromVoltage(voltage);
@@ -187,9 +228,40 @@ float AirBag::resistanceToPsi(float resistance) {
     return psi;
 }
 
+void AirBag::writeValves() {
+    // Close first, then open, so both are never on together
+    if (state != VALVE_INFLATE) driveOutput(inflateSolenoidPin, false);
+    if (state != VALVE_DEFLATE) driveOutput(deflateSolenoidPin, false);
+    if (state == VALVE_INFLATE) driveOutput(inflateSolenoidPin, true);
+    if (state == VALVE_DEFLATE) driveOutput(deflateSolenoidPin, true);
+}
+
+void AirBag::startManual(bool up) {
+    resetSolenoidTimeout();  // A new press is a deliberate retry
+    manualActive = true;
+    manualLastSeen = millis();
+    if (up) {
+        inflate();
+    } else {
+        deflate();
+    }
+}
+
+void AirBag::renewManual() {
+    // Only extends a hold that is still active; never reopens a valve
+    if (manualActive) manualLastSeen = millis();
+}
+
+void AirBag::stopAndLock() {
+    hold();
+    manualActive = false;
+    targetPressure = currentPressure;
+}
+
 void AirBag::inflate() {
-    if (isAtMaxPressure()) {
-        return; // Safety: don't exceed max pressure
+    if (isAtMaxPressure() || isSensorFault()) {
+        hold();
+        return; // Safety: don't exceed max pressure or fill blind
     }
 
     // Solenoid timeout lockout persists until target is changed or explicitly reset
@@ -197,14 +269,11 @@ void AirBag::inflate() {
         return;
     }
 
-    // RideTech Big Red: Open inflate solenoid, close deflate
-    digitalWrite(deflateSolenoidPin, RELAY_OFF);  // Close deflate first
-    digitalWrite(inflateSolenoidPin, RELAY_ON);   // Open inflate
-
     if (state != VALVE_INFLATE) {
         solenoidOnStartTime = millis();
     }
     state = VALVE_INFLATE;
+    writeValves();
 }
 
 void AirBag::deflate() {
@@ -213,32 +282,35 @@ void AirBag::deflate() {
         return;
     }
 
-    // RideTech Big Red: Close inflate solenoid, open deflate
-    digitalWrite(inflateSolenoidPin, RELAY_OFF);  // Close inflate first
-    digitalWrite(deflateSolenoidPin, RELAY_ON);   // Open deflate (dump)
+    // Without a sensor, only a held button may lower the bag
+    if (isSensorFault() && !manualActive) {
+        hold();
+        return;
+    }
 
     if (state != VALVE_DEFLATE) {
         solenoidOnStartTime = millis();
     }
     state = VALVE_DEFLATE;
+    writeValves();
 }
 
 void AirBag::hold() {
     // RideTech Big Red: Close both solenoids - bag holds pressure
-    digitalWrite(inflateSolenoidPin, RELAY_OFF);
-    digitalWrite(deflateSolenoidPin, RELAY_OFF);
     state = VALVE_HOLD;
+    writeValves();
     solenoidOnStartTime = 0;
 }
 
-void AirBag::setTargetPressure(float psi) {
+void AirBag::setTargetPressure(float psi, bool userRequest) {
     // Clamp to safe range
     if (psi < MIN_BAG_PSI) psi = MIN_BAG_PSI;
     if (psi > MAX_BAG_PSI) psi = MAX_BAG_PSI;
     // Clear solenoid timeout lockout on new target (user intent to retry)
-    if (psi != targetPressure && solenoidTimedOut) {
+    if (userRequest && psi != targetPressure && solenoidTimedOut) {
         resetSolenoidTimeout();
     }
+    if (userRequest) manualActive = false;  // A new target replaces a held button
     targetPressure = psi;
 }
 

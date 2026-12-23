@@ -121,6 +121,28 @@
 #define SOLENOID_COOLDOWN_MS    5000   // Cooldown after timeout (5 sec)
 
 // ============================================
+// OUTPUT SAFETY
+// ============================================
+
+// Hold-to-move: the UI refreshes a held button several times a second.
+// If refreshes stop (phone dropped, browser closed), the valve closes.
+#define MANUAL_HOLD_TIMEOUT_MS  1500
+
+// If the main loop stalls this long, a separate timer turns every output off
+#define LOOP_STALL_CUTOFF_MS    1500
+
+// Longest continuous pump run before pumps latch off. Clear by turning pumps
+// off and on. Adjust to the real fill time of your tank and compressors.
+#define PUMP_MAX_RUN_MS         600000UL  // 10 minutes
+
+// Divider voltages outside this window mean a shorted or disconnected sensor.
+// Valid VDO range is 0.30V (10 ohm) to 2.12V (180 ohm), plus ADC error.
+#define SENSOR_FAULT_LOW_V      0.15
+#define SENSOR_FAULT_HIGH_V     2.50
+#define SENSOR_FAULT_SAMPLES    5      // Consecutive bad readings before a fault (0.5 sec)
+#define SENSOR_RECOVER_SAMPLES  20     // Consecutive good readings to clear it (2 sec)
+
+// ============================================
 // LEVEL MODE SETTINGS
 // ============================================
 
