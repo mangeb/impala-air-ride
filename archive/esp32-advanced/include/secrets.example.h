@@ -5,5 +5,5 @@
 
 #define WIFI_SSID "CHANGE_ME_IMPALA_AP"
 #define WIFI_PASS "CHANGE_ME_USE_A_UNIQUE_PASSWORD"
-#define OTA_HOSTNAME "impala-airride.local"
+#define OTA_HOSTNAME "impala-airride"
 #define OTA_PASSWORD "CHANGE_ME_USE_A_DIFFERENT_OTA_PASSWORD"

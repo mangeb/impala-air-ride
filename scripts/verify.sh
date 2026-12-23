@@ -46,9 +46,9 @@ for rel in tracked:
 PY
 
 for example in \
-  arduino-mega/include/secrets.example.h \
-  esp32/include/secrets.example.h \
-  esp32-advanced/include/secrets.example.h \
+  archive/arduino-mega/include/secrets.example.h \
+  archive/esp32/include/secrets.example.h \
+  archive/esp32-advanced/include/secrets.example.h \
   esp32-full/include/secrets.example.h; do
   local_header="${example%.example.h}.h"
   git check-ignore -q "$local_header" || {
@@ -79,7 +79,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for project in arduino-mega esp32 esp32-advanced esp32-full; do
+for project in esp32-full; do
   secrets="$root/$project/include/secrets.h"
   if [[ ! -e "$secrets" ]]; then
     cp "$root/$project/include/secrets.example.h" "$secrets"
@@ -89,4 +89,4 @@ for project in arduino-mega esp32 esp32-advanced esp32-full; do
   "${pio_cmd[@]}" run --project-dir "$root/$project"
 done
 
-echo "all firmware builds passed; no upload or device action was performed"
+echo "firmware build passed; no upload or device action was performed"
